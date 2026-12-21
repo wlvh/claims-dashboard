@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+const executablePath = [
+  process.env.CHROMIUM_PATH,
+  chromium.executablePath(),
+  '/usr/lib/chromium/chromium',
+].find((path) => path && existsSync(path));
+
+test(
+  'offline report imports XLSX files, isolates partial inputs, drills through and prints all sections',
+  {
+    skip: executablePath ? false : 'Install Chromium to run the dashboard integration test',
+    timeout: 90_000,
+  },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'claims-fixtures-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    execFileSync(process.execPath, ['scripts/samples.mjs', dir]);
+    const fixtures = ['portfolio', 'movements', 'supplement'].map((kind) =>
+      join(dir, 'demo-' + kind + '.xlsx'),
+    );
+
+    const browser = await chromium.launch({ executablePath });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ offline: true, viewport: { width: 1440, height: 960 } });
+    page.setDefaultTimeout(15_000);
+    const errors = [],
+      requests = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url())) requests.push(request.url());
+    });
+    const find = (selector) => page.locator(selector);
+    const click = (selector) => find(selector).click();
+    const section = (index) => click('nav [data-page="' + index + '"]');
+    const openSources = () => click('header [data-act="import"]');
+    const apply = () => click('#drawer [data-act="apply"]');
+    const close = () => click('#drawer [data-act="close"]');
+
+    // Run the single-file artifact that a reviewer opens, without a local web server.
+    await page.goto(pathToFileURL(resolve('claims-dashboard.html')).href);
+    assert.equal(await find('header .badge').textContent(), 'Demo data');
+    assert.equal(await find('#country').inputValue(), 'France');
+
+    // A channel-only upload must remove both demo-only sources immediately on apply.
+    await openSources();
+    await find('#files').setInputFiles(fixtures[0]);
+    await find('[data-remove="portfolio"]').waitFor();
+    assert.equal(await find('[data-remove]').count(), 1);
+    assert.equal(await find('#enable').count(), 0);
+    await apply();
+    assert.equal(await find('header .badge').textContent(), 'Local workbooks');
+    assert.match(await find('.ribbon').innerText(), /Partial report/);
+    await section(3);
+    assert.equal(await find('main table tbody tr').first().locator('td').first().innerText(), '—');
+    await section(5);
+    assert.equal(await find('.chartcard').count(), 4);
+    assert.equal(await find('.mc-month').count(), 0);
+
+    // A failed replacement must leave the active report intact.
+    await openSources();
+    await find('#files').setInputFiles({
+      name: 'broken.xlsx',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('invalid file'),
+    });
+    await page.getByText(/Import cancelled/).waitFor();
+    assert.equal(await find('[data-remove]').count(), 1);
+    await close();
+    assert.equal(await find('.mc-month').count(), 0);
+
+    // Reload to start from the demo and exercise the three-file selection in one operation.
+    await page.reload();
+    assert.equal(await find('header .badge').textContent(), 'Demo data');
+    await openSources();
+    await find('#files').setInputFiles(fixtures);
+    await find('[data-remove="movements"]').waitFor();
+    assert.equal(await find('[data-remove]').count(), 3);
+    assert.equal(await find('#month').inputValue(), '2026-10');
+    assert.equal(await find('#enable').isChecked(), false);
+    await find('#enable').check();
+    await apply();
+    assert.equal(await find('header .badge').textContent(), 'Local workbooks');
+    assert.match(await find('.ribbon').innerText(), /supplement enabled/i);
+    await find('#country').selectOption('France');
+    const kpi = find('.kpi strong').first();
+    assert.equal(await kpi.innerText(), '47,500');
+    await kpi.locator('[data-ref]').click();
+    assert.equal(await find('#drawer tbody tr').count(), 4);
+    assert.match(await find('#drawer').textContent(), /demo-portfolio\.xlsx/);
+    await close();
+    await find('#channel').selectOption('EDI');
+    assert.equal(await kpi.innerText(), '9,975');
+    await find('#channel').selectOption('');
+    await find('#frequency').selectOption('month');
+    assert.match(await find('main table').first().textContent(), /12M avg/);
+    await find('#frequency').selectOption('quarter');
+    await find('#commentary textarea').fill('Review <watchlist> & follow up.');
+
+    await section(1);
+    assert.match(await find('main').textContent(), /Previous quarter/);
+    await section(2);
+    await find('#ranking').selectOption('claim');
+    await find('.ranking [data-ref]').first().click();
+    await find('#drawer[open]').waitFor();
+    await close();
+    await section(3);
+    assert.ok((await find('main table').first().locator('sup').count()) > 0);
+    await section(4);
+    assert.match(await find('main').innerText(), /no line-of-business field/);
+    await section(5);
+    assert.equal(await find('.mc-chart').count(), 4);
+    const month = find('[data-group="Property"][data-month="202505"]');
+    assert.match(await month.getAttribute('aria-label'), /18,665,691\.18, 5 adverse · 0 favourable/);
+    await month.locator('.mc-hit').click();
+    await find('#drawer[open]').waitFor();
+    assert.match(await find('#drawer').innerText(), /EX-1-1-1004/);
+    assert.equal(await find('#drawer tbody tr').count(), 5);
+    await close();
+    assert.equal(await find('#drawer').isVisible(), false);
+    await click('[data-band="small"]');
+    await find('#policy').selectOption('pivot');
+    assert.ok((await find('[data-group="Motor"]').count()) > 0);
+    assert.match(await find('main').innerText(), /Excel mode applies no minimum/);
+
+    await section(6);
+    assert.equal(await find('.preview article').count(), 6);
+    assert.equal(await find('.preview .mc-chart').count(), 8);
+    assert.match(await find('.preview .printed-note').innerText(), /Review <watchlist> & follow up\./);
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await find('.preview article:visible').count(), 6);
+    const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+  },
+);
