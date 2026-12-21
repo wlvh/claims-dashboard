@@ -4,11 +4,12 @@ A local, single-file review tool for monthly and quarterly claims reporting. It 
 
 ## 直接使用
 
-1. 下载 [claims-dashboard.html](./claims-dashboard.html)，用新版 Edge 或 Chrome 打开。首页带有 **Demo data** 标记。
+1. 下载 [claims-dashboard.html](./claims-dashboard.html)，用新版 Edge 或 Chrome 打开。每次打开或刷新都会显示 **No data loaded**。空白报表中缺失值显示为「—」，导入后原表中的数值 0 会保留。
 2. 点击 **Import Excel**，一次选择一至三份已刷新并保存的 Excel 文件。也可拖入文件。程序按工作表和列名识别来源，文件名可以变化。
 3. 核对文件名、报告月和跳过行提示。补充数据可能含模拟值，和主表一起导入时默认关闭。按需勾选 **Use country supplement**，点击 **Apply sources**。
-4. 选择国家、月报或季报、渠道。点击指标数字、排名中的被保险人或图中的月份查看原始行。组合筛选下方列明适用范围。切换到 **Large movements** 可比较报告门槛和 Excel 门槛。
-5. 每节的文字说明保存在当前标签页内。关闭窗口或替换报表前，用 **Report notes → Download notes** 保存。下次可加载同一份 JSON。使用 **Export report → Print / Save PDF** 输出整份报告。
+4. **In use** 列出当前启用的数据源。选择国家、月报或季报、渠道。将指针悬停在概览指标数字上查看来源文件名。点击指标数字、排名中的被保险人或图中的月份查看原始行。切换到 **Large movements** 可比较报告门槛和 Excel 门槛。
+5. 每节的文字说明保存在当前标签页内。刷新、关闭窗口、替换或清空报表前，用 **Report notes → Download notes** 保存。下次可加载同一份 JSON。使用 **Export report → Print / Save PDF** 输出整份报告。
+6. 如需逐份核对，选择 **Data sources → Clear report** 清空所有工作簿和备注，再导入下一份文件。
 
 页面无需安装、无服务器且不向外发送工作簿。工作簿、带客户名的打印件与说明文件可能含敏感信息，请按组织要求保管。请勿提交原始工作簿、照片、笔记或真实报告。公开代码仅附带合成数据生成器。
 
@@ -24,7 +25,9 @@ Open the downloaded HTML locally. A GitHub code preview will only show the sourc
 
 Power BI qualified labels such as `Portfolio Sorting Table[Type of Claim]` and `[All_Metrics]` are supported. Optional movement fields include Insured, Claim Number, Pol UW Yr, UW Unit, EDI Grp Descr, Lead Follow, TPA Handled Indicator and PLOB. These fields support ranking and review. A missing grouping key keeps its record separate. `Export Details` and the applied-filters footer may contain the report month. When metadata are missing, check the proposed month manually. The newest movement is only a suggestion. Only one portfolio snapshot is displayed at a time.
 
-A new import discards demo sources. Adding a missing type extends the current report. Replacing an existing type starts a fresh selection, so the prior month's workbooks cannot carry over accidentally. A failed import leaves the applied report unchanged. Conflicting duplicate metric keys and different known portfolio months are rejected. Identical repeated metrics are counted once. Movement records are never deduplicated by claim number.
+The standalone HTML starts with an empty report and contains no sample data. A selection takes effect only after **Apply sources**. Reload or choose **Data sources → Clear report** to reset all in-memory workbooks and notes.
+
+Adding a missing type extends the current report. Replacing an existing type starts a fresh selection, so the prior month's workbooks cannot carry over accidentally. A failed import leaves the applied report unchanged. Conflicting duplicate metric keys and different known portfolio months are rejected. Identical repeated metrics are counted once. Movement records are never deduplicated by claim number.
 
 ## Reading the report
 

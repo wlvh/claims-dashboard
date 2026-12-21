@@ -43,21 +43,49 @@ test(
     const openSources = () => click('header [data-act="import"]');
     const apply = () => click('#drawer [data-act="apply"]');
     const close = () => click('#drawer [data-act="close"]');
+    const emptyMetrics = async () => {
+      assert.deepEqual(await find('.kpi strong').allInnerTexts(), ['—', '—', '—', '—']);
+      assert.equal(await find('main [data-ref], main .mc-month').count(), 0);
+    };
+    const emptyReport = async () => {
+      assert.equal(await find('header .badge').textContent(), 'No data loaded');
+      await emptyMetrics();
+      assert.doesNotMatch(await find('#workspace').innerText(), /Demo data|France|Oct 2026|NaN/);
+    };
+    const chooseOne = async (kind, file) => {
+      await openSources();
+      assert.equal(await find('#drawer [data-act="demo"], #drawer [data-remove]').count(), 0);
+      assert.equal(await find('#month').inputValue(), '');
+      assert.equal(await find('#drawer [data-act="apply"]').isDisabled(), true);
+      await find('#files').setInputFiles(file);
+      await find('[data-remove="' + kind + '"]').waitFor();
+      assert.equal(await find('[data-remove]').count(), 1);
+      // The workbook is staged until the user applies it.
+      await emptyReport();
+    };
 
     // Run the single-file artifact that a reviewer opens, without a local web server.
     await page.goto(pathToFileURL(resolve('claims-dashboard.html')).href);
-    assert.equal(await find('header .badge').textContent(), 'Demo data');
-    assert.equal(await find('#country').inputValue(), 'France');
+    await emptyReport();
+    for (let i = 1; i < 6; i++) {
+      await section(i);
+      assert.equal(await find('main [data-ref], main .mc-chart, main .delta').count(), 0);
+      assert.doesNotMatch(await find('main').innerText(), /Unknown|NaN|undefined|Demo data|2026/);
+    }
+    await section(0);
+    await chooseOne('supplement', fixtures[2]);
+    await close();
+    await emptyReport();
 
-    // A channel-only upload must remove both demo-only sources immediately on apply.
-    await openSources();
-    await find('#files').setInputFiles(fixtures[0]);
-    await find('[data-remove="portfolio"]').waitFor();
-    assert.equal(await find('[data-remove]').count(), 1);
+    // A channel export can populate counts but cannot supply an aggregate rate.
+    await chooseOne('portfolio', fixtures[0]);
     assert.equal(await find('#enable').count(), 0);
     await apply();
     assert.equal(await find('header .badge').textContent(), 'Local workbooks');
     assert.match(await find('.ribbon').innerText(), /Partial report/);
+    assert.match(await find('.ribbon').innerText(), /In use · Portfolio extract/);
+    assert.match(await find('.kpi [data-ref]').first().getAttribute('title'), /demo-portfolio\.xlsx/);
+    assert.equal(await find('.kpi strong').first().innerText(), '18,200');
     await section(3);
     assert.equal(await find('main table tbody tr').first().locator('td').first().innerText(), '—');
     await section(5);
@@ -76,9 +104,33 @@ test(
     await close();
     assert.equal(await find('.mc-month').count(), 0);
 
-    // Reload to start from the demo and exercise the three-file selection in one operation.
+    // A new session must discard the previously applied report.
     await page.reload();
-    assert.equal(await find('header .badge').textContent(), 'Demo data');
+    await emptyReport();
+    await chooseOne('movements', fixtures[1]);
+    await apply();
+    await section(5);
+    assert.ok((await find('.mc-month').count()) > 0);
+    await section(0);
+    await emptyMetrics();
+
+    // Clear without a page reload and check the next import starts with no sources.
+    await openSources();
+    page.once('dialog', (dialog) => dialog.accept());
+    await click('#drawer [data-act="clear"]');
+    await emptyReport();
+    await chooseOne('supplement', fixtures[2]);
+    assert.equal(await find('#enable').isChecked(), true);
+    await apply();
+    await find('.kpi [data-ref]').first().click();
+    assert.match(await find('#drawer').innerText(), /demo-supplement\.xlsx/);
+    await close();
+    await section(5);
+    assert.equal(await find('.mc-month').count(), 0);
+
+    // Exercise the three-file selection in one operation from a blank report.
+    await page.reload();
+    await emptyReport();
     await openSources();
     await find('#files').setInputFiles(fixtures);
     await find('[data-remove="movements"]').waitFor();

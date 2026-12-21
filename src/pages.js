@@ -115,7 +115,7 @@ export function reportView(model, state) {
     'Δ',
   ];
   const activePeriod = quarterly ? 'Quarter to date' : 'Current month';
-  const start = quarterly ? quarterStart(ym) : ym;
+  const start = ym && quarterly ? quarterStart(ym) : ym;
   const filters = {
     countries: country ? [country] : [],
     end: ym,
@@ -125,23 +125,25 @@ export function reportView(model, state) {
     tpa: s.tpa,
   };
   const history = model.months.filter((m) => m <= ym);
-  const historyStart =
-    s.history === 'all' ? history[0] || ym : s.history === 'year' ? annual(ym) : shiftMonth(ym, -11);
+  const historyStart = ym &&
+    (s.history === 'all' ? history[0] || ym : s.history === 'year' ? annual(ym) : shiftMonth(ym, -11));
   const monthList = [];
-  for (let t = historyStart; t <= ym && monthList.length < 2400; t = shiftMonth(t, 1)) monthList.push(t);
+  for (let t = historyStart; t && t <= ym && monthList.length < 2400; t = shiftMonth(t, 1)) monthList.push(t);
   const movementRows = eligible(model.movements, {
     ...filters,
     start: historyStart,
     threshold: s.policy,
   });
-  const range = dateLabel(historyStart) + ' – ' + dateLabel(ym);
+  const range = ym ? dateLabel(historyStart) + ' – ' + dateLabel(ym) : '';
   const sourceNote = !s.supplement ? 'Country supplement off' : 'S = country supplement';
   const dates = quarterly ? 'QTD vs prior 4-quarter average' : 'Month vs prior 12-month average';
-  const hint = dates + ' · ' + sourceNote + ' · — unavailable · ! check coverage or source differences';
+  const hint = ym ? dates + ' · ' + sourceNote + ' · — unavailable · ! check coverage or source differences' : '';
   const amountNote = 'Signed Incurred Movement in USD. Gross or net basis awaits confirmation.';
   const limitations =
     'The large-movement extract covers selected movements only. It cannot establish total portfolio volume or gross amounts.';
-  const noMov = () => empty('No movement records match. Review the country, dates and source filters.');
+  const noMov = () => empty(model.books.movements
+    ? 'No movement records match. Review the country, dates and source filters.'
+    : 'Import the large movements workbook to see these figures.');
   function ref(detail, label, cls = '', title = 'Open source rows') {
     const id = refs.push(detail) - 1;
     return `<button class="ref ${cls}" data-ref="${id}" title="${e(title)}">${label}</button>`;
@@ -150,6 +152,8 @@ export function reportView(model, state) {
     if (result.value == null) return `<span class="na" title="${e(result.reason)}">—</span>`;
     const title =
       company[result.source] +
+      ' · ' +
+      model.books[result.source].name +
       ' · ' +
       period +
       (result.alternative ? ' · Sources differ' : '') +
@@ -230,11 +234,13 @@ export function reportView(model, state) {
           warning +
           (breakdown.length
             ? comparison(breakdown, 'Channel')
-            : empty('Add a channel export or enable the country supplement.')),
-        'YTD composition · ' + display(options, mode),
-        select('mix', 'Breakdown', mode, options),
+            : empty(ym ? 'Add a channel export or enable the country supplement.' : '—')),
+        ym ? 'YTD composition · ' + display(options, mode) : '',
+        ym ? select('mix', 'Breakdown', mode, options) : '',
       ) +
-      `<details class="explorer"><summary>Explore all ${model.metrics.length} imported metrics</summary>${comparison(model.metrics)}</details>`
+      (model.metrics.length
+        ? `<details class="explorer"><summary>Explore all ${model.metrics.length} imported metrics</summary>${comparison(model.metrics)}</details>`
+        : '')
     );
   }
   function excellence() {
@@ -321,7 +327,7 @@ export function reportView(model, state) {
       'Net and Treaty',
       'Ceded CAP/FAC',
     ];
-    const topStart = { report: start, month: ym, quarter: quarterStart(ym), year: annual(ym) }[
+    const topStart = ym && { report: start, month: ym, quarter: quarterStart(ym), year: annual(ym) }[
       s.topPeriod
     ];
     const filtered = eligible(model.movements, { ...filters, start: topStart, threshold: s.topPolicy });
@@ -371,14 +377,17 @@ export function reportView(model, state) {
       ) +
       panel(
         'Top five movements',
-        moveOptions(true) +
+        !model.books.movements ? noMov() : moveOptions(true) +
           `<p class="caption">${e(rule)} · Row filters apply before ranking. ${amountNote}</p>` +
           `<div class="two"><div><h3 class="red">Adverse</h3>${rankTable(top.adverse)}</div><div><h3 class="green">Favourable</h3>${rankTable(top.favourable)}</div></div>`,
-        'Separate large-movement source · click an insured to review the rows',
+        model.books.movements ? 'Separate large-movement source · click an insured to review the rows' : '',
       )
     );
   }
   function byLine() {
+    if (!ym)
+      return panel('Portfolio by line of business', empty('Import a portfolio export with a line-of-business column.')) +
+        panel('Selected large movements by UW group', noMov());
     const lines = model.lines.filter((x) => !/^all( lines)?$/i.test(x));
     const metrics = [basic[0], basic[1], basic[2], ['Gross Incurred Movements', 'Gross movements']];
     const year = shiftMonth(ym, -12);
@@ -431,7 +440,7 @@ export function reportView(model, state) {
     const unknown = unique(model.movements.map((r) => r.group).filter((x) => !groups.includes(x)));
     const header = panel(
       'Monthly activity',
-      moveOptions() +
+      (model.books.movements ? moveOptions() : noMov()) +
         `<div class="legend"><span><i class="adv"></i>Adverse count</span><span><i class="fav"></i>Favourable count</span><span><i class="line"></i>Signed amount · USD m</span></div>` +
         (unknown.length ? info('Outside the eight chart groups — ' + unknown.join(', '), 'amber') : '') +
         (s.policy === 'pivot'
@@ -443,7 +452,7 @@ export function reportView(model, state) {
         (showAll
           ? ''
           : `<div class="tabs">${views.map((id, i) => `<button data-band="${id}" aria-pressed="${id === s.band}">${i ? 'Motor, Marine, Aerospace, Specialty' : 'Property, Casualty, IFL, Cyber'}</button>`).join('')}</div>`),
-      range + ' · ' + amountNote,
+      model.books.movements ? range + ' · ' + amountNote : '',
     );
     const cards = list.map((g) => {
       const rows = movementRows.filter((r) => r.group === g);
@@ -462,14 +471,15 @@ export function reportView(model, state) {
       const body = rows.length
         ? `<div class="chart">${movementChart(g, series)}</div><div class="totals"><span>${n(summary.adverse)} adverse</span><span>${n(summary.favourable)} favourable</span>${ref({ rows, title: g + ' · ' + range }, money(summary.amount) + ' ' + icon('right'))}</div>`
         : noMov();
-      return panel(g, body, minimum + ' per row · ' + n(rows.length) + ' movements', '', 'chartcard');
+      return panel(g, model.books.movements ? body : empty('—'),
+        model.books.movements ? minimum + ' per row · ' + n(rows.length) + ' movements' : '', '', 'chartcard');
     });
     const grid = (items) => `<div class="two charts">${items.join('')}</div>`;
     if (showAll)
       return (
         header +
         grid(cards.slice(0, 4)) +
-        `<div class="second-band"><h2>Large movements · continued</h2><p class="caption">${s.demo ? 'Demo data' : 'Local workbooks'} · ${e(country || 'All countries')} · ${range} · Red bars = adverse · Teal = favourable · Line = signed amount (USD m)</p>` +
+        `<div class="second-band"><h2>Large movements · continued</h2><p class="caption">Local workbooks · ${e(country || 'All countries')} · ${range} · Red bars = adverse · Teal = favourable · Line = signed amount (USD m)</p>` +
         grid(cards.slice(4)) +
         '</div>'
       );
@@ -482,7 +492,7 @@ export function reportView(model, state) {
   function page(id, print = false) {
     const body = [overview, excellence, financial, operational, byLine, () => charts(print)][id]();
     const scopeNote =
-      id === 2 || id === 4 || id === 5
+      model.books.movements && (id === 2 || id === 4 || id === 5)
         ? info(
             `Movement records use the country filter only from the portfolio controls. ${[s.bulk ? 'Bulk included' : 'Bulk excluded', s.edi, s.lead, s.tpa].filter(Boolean).join(' · ')}. ${id === 2 ? '' : display(policies, s.policy)}`,
           )

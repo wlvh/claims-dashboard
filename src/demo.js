@@ -155,7 +155,7 @@ function addMetrics(rows, country, channel, period, data) {
 }
 
 function addMovements(rows) {
-  // A fixed seed means the browser demo and its downloadable workbooks match.
+  // A fixed seed makes the generated test workbooks reproducible.
   let seed = 1739;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
   const groups = ['Property', 'Casualty', 'IFL', 'Cyber', 'Motor', 'Marine', 'Aerospace', 'Specialty'];

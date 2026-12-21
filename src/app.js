@@ -1,5 +1,4 @@
 import { parseWorkbook } from './import.js';
-import { demoBooks } from './demo.js';
 import { buildModel, dateLabel, reportMonth, unique, shiftMonth } from './model.js';
 import { flags, summarize } from './movements.js';
 import { pages, reportView } from './pages.js';
@@ -34,19 +33,18 @@ let model,
   detailState;
 const validMonth = (ym) => /^(19|20)\d{2}(0[1-9]|1[0-2])$/.test(ym);
 const documentMonth = () => ($('#month')?.value || '').replace('-', '');
-const status = () => (s.demo ? 'Demo data' : 'Local workbooks');
+const hasSources = () => Object.keys(model.books).length > 0;
+const status = () => (hasSources() ? 'Local workbooks' : 'No data loaded');
 const channel = () => s.channel || 'All channels';
-function start(books, demo, ym, enable) {
+function start(books = {}, ym = '', enable = false) {
   model = buildModel(books);
   s = {
     ...defaults,
     ym,
-    demo,
     supplement: enable,
     country: model.portfolioCountries[0] || model.supplementCountries[0] || '',
   };
-  if (demo) s.country = 'France';
-  if (!books.portfolio && !books.supplement) s.page = 5;
+  if (books.movements && !books.portfolio && !books.supplement) s.page = 5;
   notes = new Map();
   render();
 }
@@ -110,28 +108,22 @@ function exportReport() {
     ${info('Both movement groups will print. Review missing metrics and supplementary values before distribution. Insured names may appear in the ranking.')}</section>
     <div class="preview">${printContent()}</div>`;
 }
-function render() {
-  const [title, , desc] = pages[s.page];
-  view = reportView(model, s);
-  const report = s.page === 6 ? exportReport() : view.page(s.page) + commentary(s.page);
+function sourceControls() {
+  if (!hasSources())
+    return `<button class="drop welcome" data-act="import">${icon('import')}<span>
+      <b>Choose Excel workbooks or drop them here</b>
+      <small>Apply sources to populate the report. A dash means no value is available.</small>
+    </span>${icon('right')}</button>`;
   const warningCount = Object.values(model.books).reduce((num, b) => num + b.warnings.length, 0);
-  workspace.innerHTML = `<aside>
-    <div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#1CB9A4"/><path d="M8 25V14l5-4v15zm8 0V8h5v17zm8 0V16l5-4v13z" fill="white"/></svg><div>Claims review<span>Reporting workspace</span></div></div>
-    <nav><p class="label">Report sections</p>
-      ${pages.map(([name, glyph], i) => `${i === 6 ? '<hr>' : ''}<button data-page="${i}" ${s.page === i ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${name}</span></button>`).join('')}
-      <p class="label">Workspace</p>
-      <button data-act="import">${icon('database')}<span>Data sources</span><small>${Object.keys(model.books).length}/3</small></button>
-      <button data-act="notes">${icon('edit')}<span>Report notes</span></button>
-    </nav><div class="privacy">${icon('lock')}<div>Local processing<span>Files stay on this device</span></div></div>
-  </aside><button aria-label="Close navigation" data-act="menu" class="scrim"></button>
-  <div class="shell"><header>${button('menu', 'Menu', 'menu', 'menu')}
-    <div class="crumb">${icon('calendar')}${dateLabel(s.ym)} <span>/</span> ${e(s.country || 'All countries')} </div>
-    <div class="actions"><span class="badge ${s.demo ? 'demo' : ''}">${status()}</span>${button('import', 'Import Excel', 'import', 'primary')}</div>
-  </header>
-  <main><div class="heading"><div><div class="eyebrow">${s.page === 6 ? 'Management output' : 'Report &nbsp; / &nbsp; 0' + (s.page + 1)}</div><h1>${title}</h1><p>${desc}</p></div>
-    <div class="actions">${s.page === 6 ? button('notes', 'Report notes', 'edit') : button('comment', 'Commentary', 'edit') + button('export', 'Export', 'download')}</div>
-  </div>
-  <section class="toolbar">${select('country', 'Country', s.country, [['', 'All countries'], ...model.countries])}
+  const active = sourceOrder.filter((k) => model.books[k] && (k !== 'supplement' || s.supplement));
+  const notices = [
+    active.length < sourceOrder.length && 'Partial report.',
+    s.supplement && 'Country supplement enabled · may contain synthetic values.',
+    model.books.supplement && !s.supplement && 'Country supplement off.',
+    warningCount && 'Review import warnings under Data sources.',
+    active.some((k) => !model.books[k].month) && 'Verify undated workbooks against the report month.',
+  ].filter(Boolean);
+  return `<section class="toolbar">${select('country', 'Country', s.country, [['', 'All countries'], ...model.countries])}
     ${select('frequency', 'Report frequency', s.frequency, [
       ['quarter', 'Quarterly'],
       ['month', 'Monthly'],
@@ -139,9 +131,32 @@ function render() {
     ${select('channel', 'Portfolio channel', s.channel, [['', 'All channels'], ...model.channels])}
     <div class="field month"><span>Reporting period</span><b>${dateLabel(s.ym)}</b></div>
     ${button('import', 'Sources' + (warningCount ? ' · ' + warningCount + ' alerts' : ''), 'adjust', 'textbtn')}</section>
-    ${s.demo ? '' : `<div class="ribbon">${s.supplement ? 'Country supplement enabled · may contain synthetic values.' : 'Country supplement off.'} ${warningCount ? 'Review import warnings under Data sources.' : ''} ${Object.values(model.books).some((b) => !b.month) ? 'Verify undated workbooks against the report month.' : ''} ${Object.keys(model.books).length < 3 ? 'Partial report. Missing files are never filled with demo data.' : ''}</div>`}
+    <div class="ribbon"><b>In use</b> · ${active.map((k) => sourceNames[k]).join(' · ') || 'No active sources'}${notices.length ? ' &nbsp; ' + notices.join(' ') : ''}</div>`;
+}
+function render() {
+  const [title, , desc] = pages[s.page];
+  const loaded = hasSources();
+  view = reportView(model, s);
+  const report = s.page === 6 ? exportReport() : view.page(s.page) + (loaded ? commentary(s.page) : '');
+  workspace.innerHTML = `<aside>
+    <div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#1CB9A4"/><path d="M8 25V14l5-4v15zm8 0V8h5v17zm8 0V16l5-4v13z" fill="white"/></svg><div>Claims review<span>Reporting workspace</span></div></div>
+    <nav><p class="label">Report sections</p>
+      ${pages.map(([name, glyph], i) => `${i === 6 ? '<hr>' : ''}<button data-page="${i}" ${!loaded && i === 6 ? 'disabled' : ''} ${s.page === i ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${name}</span></button>`).join('')}
+      <p class="label">Workspace</p>
+      <button data-act="import">${icon('database')}<span>Data sources</span><small>${Object.keys(model.books).length}/3</small></button>
+      <button data-act="notes" ${loaded ? '' : 'disabled'}>${icon('edit')}<span>Report notes</span></button>
+    </nav><div class="privacy">${icon('lock')}<div>Local processing<span>Files stay on this device</span></div></div>
+  </aside><button aria-label="Close navigation" data-act="menu" class="scrim"></button>
+  <div class="shell"><header>${button('menu', 'Menu', 'menu', 'menu')}
+    <div class="crumb">${loaded ? `${icon('calendar')}${dateLabel(s.ym)} <span>/</span> ${e(s.country || 'All countries')}` : icon('database') + 'New report'}</div>
+    <div class="actions"><span class="badge ${loaded ? '' : 'idle'}">${status()}</span>${button('import', 'Import Excel', 'import', 'primary')}</div>
+  </header>
+  <main><div class="heading"><div><div class="eyebrow">${s.page === 6 ? 'Management output' : 'Report &nbsp; / &nbsp; 0' + (s.page + 1)}</div><h1>${title}</h1><p>${desc}</p></div>
+    <div class="actions">${!loaded ? '' : s.page === 6 ? button('notes', 'Report notes', 'edit') : button('comment', 'Commentary', 'edit') + button('export', 'Export', 'download')}</div>
+  </div>
+    ${sourceControls()}
     ${report}
-    <footer>${s.demo ? 'Fictional examples · ' : ''}${e(dateLabel(s.ym))} · USD · Click figures to inspect their source. <span>Δ = change vs comparator · pp = percentage points</span></footer>
+    ${loaded ? `<footer>${e(dateLabel(s.ym))} · USD · Click figures to inspect their source. <span>Δ = change vs comparator · pp = percentage points</span></footer>` : ''}
   </main></div>`;
 }
 function go(page) {
@@ -163,7 +178,7 @@ function modal(title, html, wide = false) {
   drawer.scrollTop = 0;
 }
 function importDialog(error = '') {
-  const { books, demo } = draft;
+  const { books } = draft;
   let mismatch = '';
   const known = unique([books.portfolio?.month, books.supplement?.month]);
   if (known.length > 1) mismatch = 'Portfolio months differ. Replace or remove one of the exports.';
@@ -179,7 +194,7 @@ function importDialog(error = '') {
           }[kind];
       return `<div class="book">${icon(b ? 'check' : 'file')}<div><b>${sourceNames[kind]}</b><p>${line}</p>
       ${b ? b.warnings.map((w) => info(w, 'amber')).join('') : ''}</div>
-      ${b && !demo ? `<button aria-label="Remove ${sourceNames[kind]}" data-remove="${kind}">${icon('cross')}</button>` : ''}</div>`;
+      ${b ? `<button aria-label="Remove ${sourceNames[kind]}" data-remove="${kind}">${icon('cross')}</button>` : ''}</div>`;
     })
     .join('');
   modal(
@@ -188,24 +203,25 @@ function importDialog(error = '') {
     <p>Choose one to three Excel workbooks. We identify the sources by their columns. All processing happens here in your browser.</p>
     <label class="drop" id="drop">${icon('import')}<b>${loading ? 'Reading workbooks…' : 'Choose files or drop them here'}</b>
     <span>Unencrypted .xlsx · max 32 MB each</span><input type="file" id="files" accept=".xlsx" multiple aria-label="Choose Excel workbooks" ${loading ? 'disabled' : ''}></label>
-    ${demo ? info('Demo mode · adding a workbook removes all sample data from the new report.') : ''}
     ${error || mismatch ? info(error || mismatch, 'amber') : ''}
-    ${draft.fresh && !demo && Object.keys(books).length < 3 ? info('New report. Previously applied files have been removed from this selection. Add any remaining files before applying.') : ''}
+    ${draft.fresh && Object.keys(books).length < 3 ? info('New report. Previously applied files have been removed from this selection. Add any remaining files before applying.') : ''}
     <div class="booklist">${cards}</div>
     ${dateInput('month', 'Reporting month', draft.ym, known.length ? 'disabled' : '')}
     ${!known.length && Object.keys(books).length ? info('Check the reporting month. The latest movement date is only a suggestion.') : ''}
-    ${!demo && books.movements && draft.ym && unique(books.movements.rows.map((r) => r.month)).at(-1) !== draft.ym ? info('Latest movement month differs from the reporting month. The charts stop at the reporting month.', 'amber') : ''}
+    ${books.movements && draft.ym && unique(books.movements.rows.map((r) => r.month)).at(-1) !== draft.ym ? info('Latest movement month differs from the reporting month. The charts stop at the reporting month.', 'amber') : ''}
     ${books.supplement ? `<label class="toggle"><input type="checkbox" id="enable" ${draft.enable ? 'checked' : ''}> Use country supplement · may contain synthetic data</label>` : ''}
     <details><summary>Calculation and source rules</summary>
     <p>Channel values are summed only for additive metrics. Country ratios and averages require the supplement or an explicit channel. S marks supplementary values. ! marks conflicting totals or incomplete channel coverage. Changes are hidden for incomplete or different populations. Inspect either by clicking the figure.</p>
     <p>Movement thresholds apply to absolute row amounts. Counts use positive and negative rows. Gross or net basis is unconfirmed. Report mode uses $500k for Motor, Marine, Aerospace and Specialty. Excel mode keeps all available rows for these groups.</p>
     <p>Blank values stay missing. Pivot sheets and Detail tabs are ignored. The reader does not refresh connections. Save updated source values before importing.</p></details>
     ${notes.size && draft.changed ? info('Replacing the report clears notes in memory. Download your current notes first.', 'amber') : ''}
-    </div><div class="modalfoot">${button('demo', 'Use demo data', '', 'textbtn')}<button class="btn primary" data-act="apply" ${mismatch || !Object.keys(books).length || loading ? 'disabled' : ''}>Apply sources ${icon('right')}</button></div>`,
+    </div><div class="modalfoot">
+    ${hasSources() ? button('clear', 'Clear report', '', 'textbtn') : '<span></span>'}
+    <button class="btn primary" data-act="apply" ${mismatch || !Object.keys(books).length || loading ? 'disabled' : ''}>Apply sources ${icon('right')}</button></div>`,
   );
 }
 function openImport() {
-  draft = { books: { ...model.books }, demo: s.demo, enable: s.supplement, ym: s.ym, changed: false };
+  draft = { books: { ...model.books }, enable: s.supplement, ym: s.ym, changed: false };
   importDialog();
 }
 async function readFiles(files) {
@@ -227,13 +243,12 @@ async function readFiles(files) {
     }
     // Replacing a workbook in an applied report starts a fresh snapshot.
     // Adding a missing source still works one file at a time.
-    const fresh = request.demo || (!request.changed && Object.keys(batch).some((k) => request.books[k]));
+    const fresh = !request.changed && Object.keys(batch).some((k) => request.books[k]);
     const next = { ...(fresh ? {} : request.books), ...batch };
     const ym = reportMonth(next) || unique((next.movements?.rows || []).map((r) => r.month)).at(-1) || '';
     Object.assign(request, {
       books: next,
       ym,
-      demo: false,
       changed: true,
       enable: !fresh && !batch.supplement ? request.enable : !!(next.supplement && !next.portfolio),
       fresh,
@@ -250,7 +265,7 @@ function applyBooks() {
   if (!validMonth(ym)) return importDialog('Choose a reporting month to continue.');
   if (draft.changed || ym !== s.ym) {
     if (notes.size && !confirm('Replace the report and clear its notes from this tab?')) return;
-    start(draft.books, draft.demo, ym, !!draft.enable);
+    start(draft.books, ym, !!draft.enable);
   } else {
     s.supplement = !!draft.enable;
     if (!s.supplement) s.mix = 'channels';
@@ -327,7 +342,7 @@ function notesDialog(error = '') {
 }
 function saveNotes() {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify({ version: 1, demo: s.demo, notes: [...notes] }, null, 2)], {
+    new Blob([JSON.stringify({ version: 1, demo: false, notes: [...notes] }, null, 2)], {
       type: 'application/json',
     }),
   );
@@ -342,7 +357,7 @@ async function loadNotes(file) {
   try {
     if (file.size > 2e6) throw new Error('Notes file exceeds 2 MB.');
     const data = JSON.parse(await file.text());
-    if (data.version !== 1 || data.demo !== s.demo || !Array.isArray(data.notes))
+    if (data.version !== 1 || data.demo !== false || !Array.isArray(data.notes))
       throw new Error('Choose a notes file matching this report mode.');
     const next = new Map(notes);
     let overlap = 0;
@@ -374,11 +389,13 @@ const actions = {
   menu: () => workspace.classList.toggle('open'),
   import: openImport,
   close: () => drawer.close(),
-  demo: () => {
-    if (!notes.size || confirm('Clear notes and return to the sample report?')) {
-      drawer.close();
-      start(demoBooks(), true, '202610', true);
-    }
+  clear: () => {
+    if (loading || !confirm(notes.size
+      ? 'Clear all workbooks and notes from this tab? Download your notes first if needed.'
+      : 'Clear all workbooks from this tab? The original files will stay on your device.')) return;
+    drawer.close();
+    start();
+    window.scrollTo(0, 0);
   },
   apply: applyBooks,
   comment: () => {
@@ -472,4 +489,4 @@ drawer.addEventListener('close', () => {
 window.addEventListener('beforeprint', () => {
   if (s.page !== 6) toast('Use Export report to include every section.');
 });
-start(demoBooks(), true, '202610', true);
+start();

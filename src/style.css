@@ -231,9 +231,9 @@ header {
   width: 6px;
   height: 6px;
 }
-.badge.demo {
-  color: #945614;
-  background: #fff1d7;
+.badge.idle {
+  color: #4c6279;
+  background: #eef3f7;
 }
 .btn {
   gap: 8px;
@@ -858,6 +858,25 @@ dialog.wide {
   inset: 0;
   width: 100%;
   cursor: pointer;
+}
+.drop.welcome {
+  width: 100%;
+  flex-direction: row;
+  text-align: left;
+  gap: 14px;
+  margin: 24px 0 20px;
+}
+.welcome span {
+  flex: 1;
+  font-size: 14px;
+  color: var(--teal);
+}
+.welcome small {
+  display: block;
+  margin-top: 2px;
+}
+.welcome svg {
+  flex: none;
 }
 .booklist {
   margin: 18px 0;
