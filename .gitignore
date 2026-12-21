@@ -1,0 +1,14 @@
+node_modules/
+samples/
+*.xlsx
+*.xls*
+*.csv
+*.pdf
+*.zip
+*.png
+*.jpeg
+*.jpg
+*.log
+*.env
+*notes*.json
+.DS_Store
