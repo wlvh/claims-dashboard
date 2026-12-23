@@ -58,11 +58,12 @@ function sheetPaths(bytes) {
   }
   const selected = new Map();
   for (const sheet of elements(xml(parts, workbook), 'sheet')) {
-    const name = text(sheet.getAttribute('name')).toLowerCase();
+    const label = sheet.getAttribute('name');
+    const name = text(label).toLowerCase();
     if (!['extract', 'export', 'export details'].includes(name)) continue;
     const id = Array.from(sheet.attributes).find((attr) => attr.localName === 'id')?.value;
     if (!targets.has(id)) throw new Error('Missing local worksheet for ' + name);
-    selected.set(name, targets.get(id));
+    selected.set(name, { label, path: targets.get(id) });
   }
   if (selected.has('extract') && selected.has('export')) {
     throw new Error('Both Export and Extract found. Use one source table per workbook.');
@@ -238,7 +239,15 @@ function movementRow(get) {
   };
 }
 
-export function parseRows(records, sheet, name, metadata = []) {
+function columnLetters(index) {
+  let letters = '';
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+    letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+  }
+  return letters;
+}
+
+export function parseRows(records, sheet, name, metadata = [], sheetLabel) {
   const movement = sheet === 'extract';
   const rows = [],
     warnings = [],
@@ -324,7 +333,16 @@ export function parseRows(records, sheet, name, metadata = []) {
         '.',
     );
   if (repeated) warnings.push(repeated + ' repeated metric rows ignored.');
-  return { kind, rows, name, month: [...months][0] ?? null, warnings, skipped: skipped + repeated };
+  return {
+    kind,
+    rows,
+    name,
+    sheet: sheetLabel ?? (movement ? 'Extract' : 'Export'),
+    valueColumn: columnLetters(movement ? indices.amount : indices.value),
+    month: [...months][0] ?? null,
+    warnings,
+    skipped: skipped + repeated,
+  };
 }
 
 export async function parseWorkbook(file) {
@@ -334,9 +352,10 @@ export async function parseWorkbook(file) {
   const sheets = sheetPaths(bytes);
   const primary = sheets.has('extract') ? 'extract' : 'export';
   const shared = 'xl/sharedStrings.xml';
-  const parts = extractParts(bytes, new Set([...sheets.values(), shared]), 48 * MB);
+  const paths = Array.from(sheets.values(), (sheet) => sheet.path);
+  const parts = extractParts(bytes, new Set([...paths, shared]), 48 * MB);
   const strings = parts[shared] ? Array.from(elements(xml(parts, shared), 'si'), richText) : [];
-  const records = (sheet) => readRows(xml(parts, sheets.get(sheet)), strings);
+  const records = (sheet) => readRows(xml(parts, sheets.get(sheet).path), strings);
   const metadata = sheets.has('export details') ? records('export details') : [];
-  return parseRows(records(primary), primary, file.name, metadata);
+  return parseRows(records(primary), primary, file.name, metadata, sheets.get(primary).label);
 }

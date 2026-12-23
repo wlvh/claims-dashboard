@@ -12,7 +12,7 @@ import {
 } from './model.js';
 import { groups, eligible, rank, summarize, monthly } from './movements.js';
 import { movementChart } from './chart.js';
-import { button, info, empty, select, panel, table, e, fmt, n, signed, money, icon } from './tools.js';
+import { button, info, empty, select, panel, table, e, fmt, n, signed, money, icon, sourceMark, sourceNames, bookLabel, cellLabel } from './tools.js';
 
 export const pages = [
   ['Portfolio overview', 'grid', 'Claim volumes, incurred amounts and handling mix'],
@@ -95,7 +95,6 @@ const rankings = [
   ['excel', 'Insured + year + unit + country'],
 ];
 const display = (arr, key) => arr.find(([k]) => k === key)?.[1];
-const company = { portfolio: 'Channel export', supplement: 'Country supplement' };
 const combos = (items) => items.map((x) => (typeof x === 'string' ? [x, x] : x));
 const annual = (ym) => ym.slice(0, 4) + '01';
 
@@ -137,9 +136,15 @@ export function reportView(model, state) {
     threshold: s.policy,
   });
   const range = ym ? dateLabel(historyStart) + ' – ' + dateLabel(ym) : '';
+  const mark = (kind) => sourceMark(kind, model.books[kind]);
+  const origin = (kind, rows) => {
+    const book = model.books[kind];
+    const where = rows.length === 1 ? cellLabel(book, rows[0].row) : n(rows.length) + ' rows';
+    return sourceNames[kind] + ' · ' + bookLabel(book) + ' · ' + where;
+  };
   const sourceNote = !model.books.supplement ? 'Country supplement unavailable'
     : !s.supplement ? 'Country supplement off'
-    : channel ? 'Channel selection excludes the country supplement' : 'S = country supplement';
+    : channel ? 'Channel selection excludes the country supplement' : 'Country supplement on';
   const dates = quarterly ? 'QTD vs prior 4-quarter average' : 'Month vs prior 12-month average';
   const hint = ym ? dates + ' · ' + sourceNote + ' · Select an underlined dash or flagged value for details' : '';
   const amountNote = 'Gross amounts use Incurred Movement in USD with its original sign.';
@@ -162,16 +167,13 @@ export function reportView(model, state) {
     if (result.value == null && !subtotal)
       return gap(metric, periodLabel(period, ym), result.reason, extra);
     const title =
-      company[result.source] +
-      ' · ' +
-      model.books[result.source].name +
-      ' · ' +
+      origin(result.source, result.rows) + ' · ' +
       periodLabel(period, ym) +
       (subtotal ? ' · Subtotal · ' + result.reason : '') +
       (result.alternative ? ' · Sources differ' : '') +
       (result.missingChannels.length ? ' · Incomplete channels' : '');
     const figure = fmt(result.value ?? result.subtotal, unit(metric)) +
-      (result.source === 'supplement' ? '<sup>S</sup>' : '') +
+      mark(result.source) +
       (result.alternative || result.missingChannels.length ? '<sup class="warn">!</sup>' : '');
     return ref(
       { metric, caption: periodLabel(period, ym), result, extra },
@@ -197,7 +199,21 @@ export function reportView(model, state) {
         : 'A percentage change is undefined when the comparison value is zero.';
       return gap(metric, caption, 'Change unavailable. ' + reason, extra);
     }
-    return `<span class="delta ${d === 0 ? 'flat' : d > 0 ? 'up' : 'down'}">${signed(d)}${type === 'rate' ? ' pp' : '%'}</span>`;
+    const currentPeriod = periodLabel(p, ym), priorPeriod = periodLabel(q, ym);
+    const caption = currentPeriod + ' vs ' + priorPeriod;
+    const label = signed(d) + (type === 'rate' ? ' pp' : '%');
+    const prior = n(b.value, 10);
+    const inputs = n(a.value, 10) + ' − ' + (b.value < 0 ? '(' + prior + ')' : prior);
+    const formula = (type === 'rate'
+      ? 'Percentage points · (' + inputs + ') × 100'
+      : 'Change · (' + inputs + ') ÷ |' + prior + '| × 100') + ' = ' + label;
+    // comparable() guarantees both inputs use the same workbook.
+    return ref(
+      { metric, caption, result: a, extra, comparison: { prior: b, currentPeriod, priorPeriod, formula } },
+      label + mark(a.source),
+      'delta ' + (d === 0 ? 'flat' : d > 0 ? 'up' : 'down'),
+      bookLabel(model.books[a.source]) + ' · ' + caption + ' · ' + formula,
+    );
   }
   function pair(metric, p, q, extra) {
     const a = val(metric, p, extra),
@@ -231,10 +247,10 @@ export function reportView(model, state) {
       options.push(['pc', 'Supplement · PC'], ['hm', 'Supplement · handling mix']);
     const mode = options.some(([k]) => k === s.mix) ? s.mix : 'channels';
     const breakdown = mode === 'channels' ? byChannel : combos(mode === 'pc' ? pc : hm);
-    const values = breakdown.map(([k, label, extra]) => ({
-      label: label.replace(/^(PC|HM) - /, ''),
-      v: val(k, P.ytd, extra).value,
-    }));
+    const values = breakdown.map(([k, label, extra]) => {
+      const result = val(k, P.ytd, extra);
+      return { label: label.replace(/^(PC|HM) - /, ''), v: result.value, source: result.source };
+    });
     const total = values.reduce((n, { v }) => n + (v || 0), 0);
     const actual = val('Open Count', P.ytd).value;
     const complete = values.length > 0 && values.every(({ v }) => v != null && v >= 0);
@@ -242,7 +258,7 @@ export function reportView(model, state) {
     const strip =
       complete && total > 0
         ? `<div class="mixstrip">${values.map(({ label, v }, i) => `<div style="width:${(v / total) * 100}%;background:var(--c${i % 6})" title="${e(label)} · ${n(v)}"></div>`).join('')}</div>
-      <div class="mixlabels">${values.map(({ label, v }, i) => `<span><i style="background:var(--c${i % 6})"></i>${e(label)} <b>${n((v / total) * 100, 1)}%</b></span>`).join('')}</div>`
+      <div class="mixlabels">${values.map(({ label, v, source }, i) => `<span><i style="background:var(--c${i % 6})"></i>${e(label)} <b>${n((v / total) * 100, 1)}%</b> ${mark(source)}</span>`).join('')}</div>`
         : '';
     const warning = diff
       ? info(
@@ -339,6 +355,9 @@ export function reportView(model, state) {
     }</div>
       <details><summary>Movement filters · ${e(summary)}</summary><div class="fields">${selects}<label class="toggle"><input type="checkbox" id="bulk" ${s.bulk ? 'checked' : ''}>Include Bulk / BDX</label></div></details></div>`;
   }
+  function movementRef(rows, title, label) {
+    return ref({ rows, title }, label + mark('movements'), '', origin('movements', rows));
+  }
   function financial() {
     const splits = [
       basic[4],
@@ -363,7 +382,7 @@ export function reportView(model, state) {
             ['Insured', 'UW year', 'Unit', 'Country', 'Gross USD'],
             items.map(
               (item) =>
-                `<tr><th>${ref({ rows: item.rows, title: 'Ranked movements' }, e(item.insured || 'Unspecified'))}</th><td>${e(item.year)}</td><td>${e(item.unit)}</td><td>${e(item.country)}</td><td>${money(item.amount)}</td></tr>`,
+                `<tr><th>${ref({ rows: item.rows, title: 'Ranked movements' }, e(item.insured || 'Unspecified'), '', origin('movements', item.rows))}</th><td>${e(item.year)}</td><td>${e(item.unit)}</td><td>${e(item.country)}</td><td>${movementRef(item.rows, 'Ranked movements', money(item.amount))}</td></tr>`,
             ),
             'ranking',
           )
@@ -405,7 +424,7 @@ export function reportView(model, state) {
         !model.books.movements ? noMov() : moveOptions(true) +
           `<p class="caption">${e(rule)} · Row filters apply before ranking. ${amountNote}</p>` +
           `<div class="two"><div><h3 class="red">Adverse</h3>${rankTable(top.adverse)}</div><div><h3 class="green">Favourable</h3>${rankTable(top.favourable)}</div></div>`,
-        model.books.movements ? 'Separate large-movement source · click an insured to review the rows' : '',
+        model.books.movements ? 'Large movements · Select an insured or amount to review the Excel cells' : '',
       )
     );
   }
@@ -428,7 +447,16 @@ export function reportView(model, state) {
         b = previous.filter((r) => r.group === g);
       const sum = summarize(a),
         prior = summarize(b);
-      return `<tr><th>${e(g)}</th><td>${a.length ? ref({ rows: a, title: g + ' · Gross ' + labels[0] }, money(sum.amount)) : '—'}</td><td>${b.length ? ref({ rows: b, title: g + ' · Gross ' + labels[1] }, money(prior.amount)) : '—'}</td><td>${a.length ? n(sum.adverse) : '—'}</td><td>${a.length ? n(sum.favourable) : '—'}</td></tr>`;
+      const direction = (name, count, sign) => {
+        if (!a.length) return '—';
+        return count ? movementRef(a.filter((r) => Math.sign(r.amount) === sign),
+          g + ' · ' + name + ' · ' + labels[0], n(count)) : '0' + mark('movements');
+      };
+      return `<tr><th>${e(g)}</th>
+        <td>${a.length ? movementRef(a, g + ' · Gross ' + labels[0], money(sum.amount)) : '—'}</td>
+        <td>${b.length ? movementRef(b, g + ' · Gross ' + labels[1], money(prior.amount)) : '—'}</td>
+        <td>${direction('Adverse', sum.adverse, 1)}</td>
+        <td>${direction('Favourable', sum.favourable, -1)}</td></tr>`;
     });
     return (
       panel(
@@ -494,10 +522,11 @@ export function reportView(model, state) {
         fiveMillion: '$5m+',
       }[s.policy];
       const body = rows.length
-        ? `<div class="chart">${movementChart(g, series)}</div><div class="totals"><span>${n(summary.adverse)} adverse</span><span>${n(summary.favourable)} favourable</span>${ref({ rows, title: g + ' · ' + range }, 'Gross ' + money(summary.amount) + ' ' + icon('right'))}</div>`
+        ? `<div class="chart">${movementChart(g, series)}</div><div class="totals"><span>${n(summary.adverse)} adverse</span><span>${n(summary.favourable)} favourable</span>${movementRef(rows, g + ' · ' + range, 'Gross ' + money(summary.amount) + ' ' + icon('right'))}</div>`
         : noMov();
       return panel(g, model.books.movements ? body : empty('—'),
-        model.books.movements ? minimum + ' per row · ' + n(rows.length) + ' movements' : '', '', 'chartcard');
+        model.books.movements ? minimum + ' per row · ' + n(rows.length) + ' movements' : '',
+        rows.length ? mark('movements') : '', 'chartcard');
     });
     const grid = (items) => `<div class="two charts">${items.join('')}</div>`;
     if (showAll)

@@ -70,6 +70,18 @@ export const sourceNames = {
   movements: 'Large movements',
 };
 export const sourceOrder = Object.keys(sourceNames);
+const codes = { portfolio: 'P', supplement: 'S', movements: 'M' };
+export function bookLabel(book) {
+  const sheet = book.sheet || (book.kind === 'movements' ? 'Extract' : 'Export');
+  return [book.name, sheet, book.valueColumn && 'Column ' + book.valueColumn].filter(Boolean).join(' · ');
+}
+export function sourceMark(kind, book) {
+  const label = e(sourceNames[kind] + (book ? ' · ' + bookLabel(book) : ''));
+  return `<sup class="source-mark" role="img" data-source="${kind}" data-code="${codes[kind]}" aria-label="${label}" title="${label}"></sup>`;
+}
+export function cellLabel(book, row) {
+  return book.valueColumn ? book.valueColumn + row : 'Row ' + row;
+}
 export function dateInput(id, label, ym, extra = '') {
   return `<label class="field"><span>${label}</span><input type="month" id="${id}" min="1900-01" max="2099-12" value="${ym ? ym.slice(0, 4) + '-' + ym.slice(-2) : ''}" ${extra}></label>`;
 }

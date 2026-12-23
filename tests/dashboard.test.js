@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -43,6 +43,7 @@ test(
     const openSources = () => click('header [data-act="import"]');
     const apply = () => click('#drawer [data-act="apply"]');
     const close = () => click('#drawer [data-act="close"]');
+    const mark = (kind) => '.source-mark[data-source="' + kind + '"]';
     const emptyMetrics = async () => {
       assert.deepEqual(await find('.kpi strong').allInnerTexts(), ['—', '—', '—', '—']);
       assert.equal(await find('main [data-ref], main .mc-month').count(), 0);
@@ -104,6 +105,38 @@ test(
     await close();
     assert.equal(await find('.mc-month').count(), 0);
 
+    // A supplement added after the portfolio defaults on. The user can still opt out.
+    await openSources();
+    await find('#files').setInputFiles(fixtures[2]);
+    await find('[data-remove="supplement"]').waitFor();
+    assert.equal(await find('#enable').isChecked(), true);
+    await apply();
+    await section(3);
+    assert.ok(await find('main table').first().locator(mark('supplement')).count());
+    await openSources();
+    await find('#enable').uncheck();
+    await apply();
+
+    // Adding movements keeps the user's choice for the existing supplement.
+    await openSources();
+    await find('#files').setInputFiles(fixtures[1]);
+    await find('[data-remove="movements"]').waitFor();
+    assert.equal(await find('#enable').isChecked(), false);
+    await apply();
+    assert.match(await find('.ribbon').innerText(), /2 of 3 loaded sources enabled/);
+
+    // The next supplement starts enabled, even after the prior file was turned off.
+    await openSources();
+    await find('#files').setInputFiles({
+      name: 'revised-country.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: readFileSync(fixtures[2]),
+    });
+    await find('#drawer').getByText(/revised-country\.xlsx/).first().waitFor();
+    assert.equal(await find('#enable').isChecked(), true);
+    await apply();
+    assert.match(await find('.kpi [data-ref]').first().getAttribute('title'), /revised-country\.xlsx/);
+
     // A new session must discard the previously applied report.
     await page.reload();
     await emptyReport();
@@ -136,10 +169,30 @@ test(
     await find('[data-remove="movements"]').waitFor();
     assert.equal(await find('[data-remove]').count(), 3);
     assert.equal(await find('#month').inputValue(), '2026-10');
-    assert.equal(await find('#enable').isChecked(), false);
+    assert.equal(await find('#enable').isChecked(), true);
+    await apply();
+    assert.match(await find('.ribbon').innerText(), /3 of 3 loaded sources enabled/);
+    const key = (await find('.source-key').allTextContents()).join(' ');
+    for (const kind of ['portfolio', 'supplement', 'movements'])
+      assert.ok(key.includes('demo-' + kind + '.xlsx'));
+    assert.ok(await find('.kpi').first().locator(mark('portfolio')).count());
+    await section(2);
+    const bridge = find('main table').first();
+    assert.ok(await bridge.locator(mark('portfolio')).count());
+    assert.ok(await bridge.locator(mark('supplement')).count());
+    await bridge.locator(mark('supplement')).first().click();
+    assert.match(await find('#drawer').innerText(), /demo-supplement\.xlsx · Export · Column D/);
+    assert.match(await find('#drawer tbody tr').first().innerText(), /^D\d+/);
+    await close();
+    assert.ok(await find('main .panel').locator(mark('movements')).count());
+
+    // Disable manually, then restore the supplement from a missing value's dialog.
+    await openSources();
+    await find('#enable').uncheck();
     await apply();
     assert.match(await find('.ribbon').innerText(), /2 of 3 loaded sources enabled/);
     await section(2);
+    assert.equal(await bridge.locator(mark('supplement')).count(), 0);
     await find('main table .gap').first().click();
     assert.match(await find('#drawer').innerText(), /supplement has matching rows but is off/);
     await click('#drawer [data-act="import"]');
@@ -153,12 +206,18 @@ test(
     await find('#country').selectOption('France');
     const kpi = find('.kpi strong').first();
     assert.equal(await kpi.innerText(), '47,500');
+    await find('.kpi .delta').first().click();
+    assert.match(await find('#drawer').innerText(), /47,500.*48,936.*-2\.9%/);
+    assert.equal(await find('#drawer table').count(), 2);
+    assert.match(await find('#drawer tbody tr').first().innerText(), /^G\d+/);
+    await close();
     await kpi.locator('[data-ref]').click();
     assert.equal(await find('#drawer tbody tr').count(), 4);
     assert.match(await find('#drawer').textContent(), /demo-portfolio\.xlsx/);
     await close();
     await find('#channel').selectOption('EDI');
     assert.equal(await kpi.innerText(), '9,975');
+    assert.equal(await find('main table').locator(mark('supplement')).count(), 0);
     await find('#channel').selectOption('');
     await find('#frequency').selectOption('month');
     assert.match(await find('main table').first().textContent(), /12M avg/);
@@ -175,9 +234,11 @@ test(
     await find('.ranking [data-ref]').first().click();
     await find('#drawer[open]').waitFor();
     assert.match(await find('#drawer').innerText(), /Incurred movement \(Gross\)/);
+    assert.match(await find('#drawer').innerText(), /Extract · Column H/);
+    assert.match(await find('#drawer tbody tr').first().innerText(), /^H\d+/);
     await close();
     await section(3);
-    assert.ok((await find('main table').first().locator('sup').count()) > 0);
+    assert.ok(await find('main table').first().locator(mark('supplement')).count());
     await section(4);
     assert.match(await find('main').innerText(), /no line-of-business field/);
     assert.match(await find('main').innerText(), /Gross Prior YTD · Oct 2025/);
@@ -199,6 +260,8 @@ test(
     await section(6);
     assert.equal(await find('.preview article').count(), 6);
     assert.equal(await find('.preview .mc-chart').count(), 8);
+    for (const kind of ['portfolio', 'supplement', 'movements'])
+      assert.ok(await find('.preview').locator(mark(kind)).count());
     assert.match(await find('.preview .second-band').innerText(), /Gross incurred movement/);
     assert.doesNotMatch(await find('.preview').innerText(), /Gross or net basis/i);
     assert.match(await find('.preview .printed-note').innerText(), /Review <watchlist> & follow up\./);

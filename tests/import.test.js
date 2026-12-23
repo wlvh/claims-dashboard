@@ -57,6 +57,8 @@ test('Power BI aliases, dimensions and report month from Export Details', () => 
     rows(['Applied filters:ClaimRep_Month_Key_MMMYYYY is Oct - 2026Legal Entity']),
   );
   assert.equal(result.kind, 'portfolio');
+  assert.equal(result.sheet, 'Export');
+  assert.equal(result.valueColumn, 'E');
   assert.equal(result.month, '202610');
   assert.deepEqual(result.rows[0], {
     country: 'Country X',
@@ -85,6 +87,8 @@ test('synthetic data skips totals, invalid periods and blank values, preserving 
     'Monthly.xlsx',
   );
   assert.equal(result.kind, 'supplement');
+  assert.equal(result.sheet, 'Export');
+  assert.equal(result.valueColumn, 'D');
   assert.equal(result.month, '202412');
   assert.equal(result.rows[0].channel, null);
   assert.deepEqual(
@@ -93,6 +97,23 @@ test('synthetic data skips totals, invalid periods and blank values, preserving 
   );
   assert.equal(result.skipped, 2);
   assert.match(result.warnings[0], /5, 6/);
+});
+
+test('the source column follows header reordering, including columns past Z', () => {
+  for (const [index, letters] of [[0, 'A'], [25, 'Z'], [26, 'AA'], [52, 'BA'], [255, 'IV']]) {
+    const headers = countryColumns.slice(0, 3);
+    const values = ['Open Count', 'Country X', 'Current Month'];
+    if (index === 0) {
+      headers.unshift('All Metrics');
+      values.unshift(17);
+    } else {
+      headers[index] = 'All Metrics';
+      values[index] = 17;
+    }
+    const result = parseRows(rows(headers, values), 'export', 'reordered.xlsx');
+    assert.equal(result.valueColumn, letters);
+    assert.equal(result.rows[0].value, 17);
+  }
 });
 
 test('duplicates never silently change portfolio values', () => {
@@ -146,6 +167,8 @@ test('Extract row numbers, repeated claims and signed movement are independent o
     'anything.xlsx',
   );
   assert.equal(result.kind, 'movements');
+  assert.equal(result.sheet, 'Extract');
+  assert.equal(result.valueColumn, 'B');
   assert.equal(result.month, null);
   assert.equal(result.skipped, 3);
   assert.equal(result.rows.length, 2);
@@ -201,7 +224,7 @@ test(
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const workbook = zipSync({
       'xl/workbook.xml': strToU8(
-        '<workbook xmlns:r="urn:test"><sheets><sheet name="Export" r:id="a"/><sheet name="Detail1" r:id="b"/></sheets></workbook>',
+        '<workbook xmlns:r="urn:test"><sheets><sheet name="EXPORT" r:id="a"/><sheet name="Detail1" r:id="b"/></sheets></workbook>',
       ),
       'xl/_rels/workbook.xml.rels': strToU8(
         '<Relationships><Relationship Id="a" Target="/xl/worksheets/sheet7.xml"/><Relationship Id="b" Target="worksheets/sheet8.xml"/></Relationships>',
@@ -223,6 +246,8 @@ test(
       (input) => window.reader.parseWorkbook(new File([new Uint8Array(input)], 'quarter.xlsx')),
       Array.from(workbook),
     );
+    assert.equal(result.sheet, 'EXPORT');
+    assert.equal(result.valueColumn, 'D');
     assert.deepEqual(result.rows, [
       {
         row: 3,
