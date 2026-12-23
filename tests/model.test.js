@@ -89,3 +89,65 @@ test('sparse channel coverage leaves comparisons unavailable without filling gap
     true,
   );
 });
+
+test('a partial country subtotal stays separate from a comparable total, including zero', () => {
+  const model = make([
+    row('A', 5), row('B', -5), row('B', 8, { country: 'Other', period: periods.prior }),
+  ]);
+  const part = model.get(metric, period);
+  assert.equal(part.value, null);
+  assert.equal(part.subtotal, 0);
+  assert.equal(part.partial, true);
+  assert.deepEqual(part.missingCountries, ['Other']);
+  assert.equal(part.covered, 1);
+  assert.equal(part.expected, 2);
+  assert.equal(part.rows.length, 2);
+  const none = model.get(metric, periods.month);
+  assert.equal(none.value, null);
+  assert.equal(none.subtotal, undefined);
+  assert.equal(model.get(metric, period, { channel: 'B' }).subtotal, -5);
+});
+
+test('a supplement may supply a whole total only when enabled and never fills individual gaps', () => {
+  const model = make(
+    [row('A', 10), row('A', 12, { country: 'Other', period: periods.prior })],
+    [row(null, 25), row(null, 35, { country: 'Other' }), row(null, 0.57, { metric: rate })],
+  );
+  assert.equal(model.get(metric, period).subtotal, 10);
+  const total = model.get(metric, period, { supplement: true });
+  assert.equal(total.source, 'supplement');
+  assert.equal(total.value, 60);
+  assert.equal(total.alternative, undefined);
+  assert.equal(model.get(metric, period, { channel: 'A', supplement: true }).subtotal, 10);
+  assert.match(model.get(rate, period, { country: 'France' }).reason, /supplement.*off/);
+  assert.equal(model.get(rate, period, { supplement: true }).subtotal, undefined);
+  assert.equal(model.get(rate, period, { supplement: true }).value, null);
+});
+
+test('Gross uses signed Incurred Movements and a legacy-only export remains readable', () => {
+  const current = 'Incurred Movements', legacy = 'Gross Incurred Movements';
+  const line = { ...scope, lob: 'Marine' };
+  const model = make([
+    row('A', 500, { metric: current, lob: 'Marine' }),
+    row('B', -800, { metric: current, lob: 'Marine' }),
+    row('A', 500, { metric: legacy, lob: 'Marine' }),
+    row('B', -800, { metric: legacy, lob: 'Marine' }),
+    row('B', -25, { metric: legacy, lob: 'Marine', period: periods.prior }),
+    row('A', 1200, { metric: 'Net and Treaty', lob: 'Marine' }),
+  ]);
+  assert.equal(model.get(current, period, line).value, -300);
+  assert.equal(model.get(current, period, scope).value, -300);
+  assert.equal(model.get('Net and Treaty', period, line).value, 1200);
+  const prior = model.get(current, periods.prior, line);
+  assert.equal(prior.value, -25);
+  assert.deepEqual(prior.missingChannels, [{ country: 'France', missing: ['A'] }]);
+});
+
+test('explicit all-lines totals in one country preserve line-only exports in other countries', () => {
+  const model = make([
+    row('A', 8, { lob: 'Marine' }), row('A', 12, { lob: 'Motor' }), row('A', 20),
+    row('B', 2, { lob: 'Marine', country: 'Other' }), row('B', 3, { lob: 'Motor', country: 'Other' }),
+  ]);
+  assert.equal(model.get(metric, period).value, 25);
+  assert.equal(model.get(metric, period, { lob: 'Marine' }).value, 10);
+});

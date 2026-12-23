@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { movementChart } from '../src/chart.js';
+import { monthly } from '../src/movements.js';
 
 function point(month, amount, count = 2) {
   return { month, amount, count, adverse: count / 2, favourable: count / 2 };
@@ -19,6 +20,21 @@ test('signed amounts use a separate scale and preserve full precision in the rea
   assert.match(svg, /1 adverse · 1 favourable/);
   assert.match(svg, /data-group="Marine" data-month="202601"/);
   assert.match(svg, /Jan 2026/);
+});
+
+test('Gross line and details use signed monthly totals, preserving cancellation and both counts', () => {
+  const rows = monthly([
+    { month: '202401', amount: 1000000 },
+    { month: '202401', amount: -3000000 },
+    { month: '202402', amount: -1000000 },
+    { month: '202402', amount: 1000000 },
+  ]);
+  const svg = movementChart('Property', rows);
+  assert.match(svg, />Gross incurred movement \(USD m\)<\/text>/);
+  assert.match(svg, /aria-label="Property, Jan 2024, Gross USD -2,000,000, 1 adverse · 1 favourable/);
+  assert.match(svg, />Gross USD -2,000,000<\/text>/);
+  assert.match(svg, /Feb 2024, Gross USD 0, 1 adverse · 1 favourable/);
+  assert.doesNotMatch(svg, /4,000,000/);
 });
 
 test('line breaks for absent rows and explicit missing months', () => {

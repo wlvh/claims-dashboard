@@ -65,7 +65,7 @@ function monthLabel(index) {
 
 function hitArea(row, group, x, width) {
   const label = monthLabel(monthNumber(row.month));
-  const amount = 'USD ' + money.format(row.amount);
+  const amount = 'Gross USD ' + money.format(row.amount);
   const counts = row.adverse + ' adverse · ' + row.favourable + ' favourable';
   // Place the readout on the opposite side so the selected bars remain visible.
   return `<g class="mc-month" role="button" tabindex="0" data-group="${group}" data-month="${row.month}"
@@ -74,7 +74,7 @@ function hitArea(row, group, x, width) {
     <g class="mc-readout" transform="translate(${x > W / 2 ? left + 2 : right - 215},${top + 2})" visibility="hidden" pointer-events="none" fill="white">
       <rect width="213" height="69" rx="6" fill="#142f4c"/>
       <text x="12" y="18" font-size="11" fill="#c4d8eb">${label} · ${row.count} ${row.count === 1 ? 'record' : 'records'}</text>
-      <text x="12" y="39" font-weight="600" font-size="14">${amount}</text>
+      <text x="12" y="39" font-weight="600" font-size="13">${amount}</text>
       <text x="12" y="57" font-size="12">${counts}</text>
     </g>
   </g>`;
@@ -136,7 +136,7 @@ export function movementChart(group, data) {
     );
   }
   const path = line.join(' ');
-  return `<svg class="mc-chart" role="group" aria-label="${title} monthly movements" width="100%" viewBox="0 0 ${W} ${H}"
+  return `<svg class="mc-chart" role="group" aria-label="${title} monthly movements. Line shows signed Gross incurred movement in USD. Bars show adverse and favourable counts." width="100%" viewBox="0 0 ${W} ${H}"
       style="display:block;height:auto;font:11.5px system-ui,sans-serif;font-variant-numeric:tabular-nums" fill="#536577">
     <style>
       .mc-month {cursor:pointer;outline:none}
@@ -147,7 +147,7 @@ export function movementChart(group, data) {
       }
     </style>
     <g aria-hidden="true">
-      <text x="${left}" y="13" font-weight="600">USD m</text>
+      <text x="${left}" y="13" font-weight="600">Gross incurred movement (USD m)</text>
       <text x="${right}" y="13" text-anchor="end" font-weight="600">Count</text>
       ${guides}${labels.join('')}${columns.join('')}
       <g fill="none" stroke-linejoin="round">

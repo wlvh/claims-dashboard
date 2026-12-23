@@ -1,5 +1,5 @@
 import { parseWorkbook } from './import.js';
-import { buildModel, dateLabel, reportMonth, unique, shiftMonth } from './model.js';
+import { buildModel, dateLabel, reportMonth, unique, shiftMonth, normalize } from './model.js';
 import { flags, summarize } from './movements.js';
 import { pages, reportView } from './pages.js';
 import { e, n, button, icon, select, dateInput, info, table, sourceNames, sourceOrder } from './tools.js';
@@ -120,6 +120,7 @@ function sourceControls() {
     active.length < sourceOrder.length && 'Partial report.',
     s.supplement && 'Country supplement enabled · may contain synthetic values.',
     model.books.supplement && !s.supplement && 'Country supplement off.',
+    s.supplement && s.channel && 'Portfolio channel selected. Country values excluded.',
     warningCount && 'Review import warnings under Data sources.',
     active.some((k) => !model.books[k].month) && 'Verify undated workbooks against the report month.',
   ].filter(Boolean);
@@ -131,7 +132,8 @@ function sourceControls() {
     ${select('channel', 'Portfolio channel', s.channel, [['', 'All channels'], ...model.channels])}
     <div class="field month"><span>Reporting period</span><b>${dateLabel(s.ym)}</b></div>
     ${button('import', 'Sources' + (warningCount ? ' · ' + warningCount + ' alerts' : ''), 'adjust', 'textbtn')}</section>
-    <div class="ribbon"><b>In use</b> · ${active.map((k) => sourceNames[k]).join(' · ') || 'No active sources'}${notices.length ? ' &nbsp; ' + notices.join(' ') : ''}</div>`;
+    <div class="ribbon"><b>In use</b> · ${active.map((k) => sourceNames[k]).join(' · ') || 'No active sources'} · ${active.length} of ${Object.keys(model.books).length} loaded sources enabled.
+    ${notices.join(' ')} ${model.books.supplement && !s.supplement ? '<button data-act="import">Review country supplement</button>' : ''}</div>`;
 }
 function render() {
   const [title, , desc] = pages[s.page];
@@ -156,7 +158,7 @@ function render() {
   </div>
     ${sourceControls()}
     ${report}
-    ${loaded ? `<footer>${e(dateLabel(s.ym))} · USD · Click figures to inspect their source. <span>Δ = change vs comparator · pp = percentage points</span></footer>` : ''}
+    ${loaded ? `<footer>${e(dateLabel(s.ym))} · USD · Select a figure for source rows or an underlined dash for missing data. <span>Δ = change vs comparator · pp = percentage points</span></footer>` : ''}
   </main></div>`;
 }
 function go(page) {
@@ -190,7 +192,7 @@ function importDialog(error = '') {
         : {
             portfolio: 'Export · country and channel',
             supplement: 'Export · country-level metrics',
-            movements: 'Extract · signed movements by month',
+            movements: 'Extract · Gross incurred movements by month',
           }[kind];
       return `<div class="book">${icon(b ? 'check' : 'file')}<div><b>${sourceNames[kind]}</b><p>${line}</p>
       ${b ? b.warnings.map((w) => info(w, 'amber')).join('') : ''}</div>
@@ -211,8 +213,8 @@ function importDialog(error = '') {
     ${books.movements && draft.ym && unique(books.movements.rows.map((r) => r.month)).at(-1) !== draft.ym ? info('Latest movement month differs from the reporting month. The charts stop at the reporting month.', 'amber') : ''}
     ${books.supplement ? `<label class="toggle"><input type="checkbox" id="enable" ${draft.enable ? 'checked' : ''}> Use country supplement · may contain synthetic data</label>` : ''}
     <details><summary>Calculation and source rules</summary>
-    <p>Channel values are summed only for additive metrics. Country ratios and averages require the supplement or an explicit channel. S marks supplementary values. ! marks conflicting totals or incomplete channel coverage. Changes are hidden for incomplete or different populations. Inspect either by clicking the figure.</p>
-    <p>Movement thresholds apply to absolute row amounts. Counts use positive and negative rows. Gross or net basis is unconfirmed. Report mode uses $500k for Motor, Marine, Aerospace and Specialty. Excel mode keeps all available rows for these groups.</p>
+    <p>Channel values are summed only for additive metrics. Country ratios and averages require the supplement or an explicit channel. S marks supplementary values. ! marks conflicting totals or incomplete channel coverage. Subtotals show the number of countries with rows. Changes are hidden for incomplete or different populations. Select a figure for its source rows and missing countries or channels.</p>
+    <p>Gross figures use signed Incurred Movement. Positive rows are adverse and negative rows are favourable. Only threshold checks use absolute amounts. Report mode uses $500k for Motor, Marine, Aerospace and Specialty. Excel mode keeps all available rows for these groups.</p>
     <p>Blank values stay missing. Pivot sheets and Detail tabs are ignored. The reader does not refresh connections. Save updated source values before importing.</p></details>
     ${notes.size && draft.changed ? info('Replacing the report clears notes in memory. Download your current notes first.', 'amber') : ''}
     </div><div class="modalfoot">
@@ -275,18 +277,36 @@ function applyBooks() {
   window.scrollTo(0, 0);
 }
 
-function sourceDetails({ metric, period, result }) {
+function sourceDetails({ metric, caption, result, extra }) {
+  const gross = ['incurredmovements', 'grossincurredmovements'].includes(normalize(metric));
+  const title = gross ? 'Incurred movements (Gross)' : metric;
+  const context = '<p>' + e([caption, s.country || 'All countries', extra?.channel || channel(), extra?.lob]
+    .filter(Boolean).join(' · ')) + '</p>';
+  if (!result.rows.length) {
+    return modal(title, `<div class="modalbody">${context}${info(result.reason, 'amber')}
+      ${button('import', 'Review data sources', 'database')}</div>`);
+  }
   const block = (data) => {
     const columns = ['Export row', 'Country', 'Channel', 'LoB', 'Stored value'];
     const rows = data.rows.map(
       (r) =>
         `<tr><th>${r.row}</th><td>${e(r.country)}</td><td>${e(r.channel || 'All')}</td><td>${e(r.lob || '—')}</td><td>${e(String(r.value))}</td></tr>`,
     );
-    return `<h3>${sourceNames[data.source]} · ${e(model.books[data.source].name)}</h3>${table(columns, rows, 'detail')}<p>${rows.length > 1 ? 'Sum of available rows' : 'Stored figure'} · ${n(data.value, 10)}</p>`;
+    const amount = n(data.value ?? data.subtotal, 10);
+    const label = data.subtotal != null
+      ? `Subtotal · ${data.covered}/${data.expected} countries`
+      : rows.length > 1 ? 'Sum of available rows' : 'Stored figure';
+    const coverage = data.missingCountries?.length
+      ? info(data.reason + ' Missing countries are excluded. The full total and change are unavailable.', 'amber') : '';
+    const gaps = data.missingChannels.map(({ country, missing }) => country + ' (' + missing.join(', ') + ')');
+    const channels = gaps.length
+      ? info('Channels without a row for this selection — ' + gaps.join(' · ') + '. Only available rows are included.', 'amber') : '';
+    return `<h3>${sourceNames[data.source]} · ${e(model.books[data.source].name)}</h3>
+      <p>${e(data.rows[0].metric)} · ${label} · <b>${amount}</b></p>${coverage}${channels}${table(columns, rows, 'detail')}`;
   };
   modal(
-    metric,
-    `<div class="modalbody"><p>${e(period)} · ${dateLabel(s.ym)}</p>${result.partial ? info('Some channels have no row for this metric and period. The displayed amount covers available rows only. Check the source before using this total.', 'amber') : ''}${block(result)}
+    title,
+    `<div class="modalbody">${context}${block(result)}
     ${result.alternative ? info('The country supplement differs. The report uses the channel export for this figure.', 'amber') + block(result.alternative) : ''}</div>`,
     true,
   );
@@ -316,8 +336,8 @@ function movementDetails(detail, offset = 0) {
   modal(
     title,
     `<div class="modalbody"><p>${e(model.books.movements.name)} · Extract · ${n(totals.count)} rows · ${n(totals.adverse)} adverse · ${n(totals.favourable)} favourable</p>
-    <h3>Signed amount &nbsp; USD ${n(totals.amount, 10, 2)}</h3>
-    ${table(['Row', 'Month', 'USD', 'Insured', 'Claim number', 'Country', 'UW group', 'Unit', 'Year', 'Bulk', 'EDI', 'Lead', 'TPA', '$1m+', '$5m+'], cells, 'detail')}
+    <h3>Incurred movement (Gross) &nbsp; USD ${n(totals.amount, 10, 2)}</h3>
+    ${table(['Row', 'Month', 'Gross USD', 'Insured', 'Claim number', 'Country', 'UW group', 'Unit', 'Year', 'Bulk', 'EDI', 'Lead', 'TPA', '$1m+', '$5m+'], cells, 'detail')}
     <div class="end">${offset > 0 ? button('prev', 'Previous') : '<span></span>'} <small>${offset + 1}–${offset + cells.length} of ${rows.length}</small> ${offset + cells.length < rows.length ? button('next', 'Next') : ''}</div>
     </div>`,
     true,
@@ -414,7 +434,8 @@ document.addEventListener('click', (event) => {
   if (hit) return chartClick(hit);
   const btn = event.target.closest('button');
   if (!btn) return;
-  const { act, page, band, remove, ref } = btn.dataset;
+  const { act, page, band, remove, ref, gap } = btn.dataset;
+  if (gap != null) return sourceDetails(view.refs[Number(gap)]);
   if (act) return actions[act]();
   if (page != null) return go(Number(page));
   if (band) {

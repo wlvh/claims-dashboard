@@ -98,6 +98,14 @@ export function dateLabel(ym) {
 }
 export const absent = (reason) => ({ value: null, source: '', rows: [], reason });
 
+export function periodLabel(period, ym) {
+  if (!ym) return period;
+  if (period === periods.prior) return period + ' · ' + dateLabel(shiftMonth(ym, -12));
+  if (period === periods.mavg || period === periods.qavg)
+    return period + ' · report month ' + dateLabel(ym);
+  return period + ' · ' + dateLabel(ym);
+}
+
 function indexRows(rows) {
   const index = new Map();
   for (const row of rows) {
@@ -139,49 +147,71 @@ export function buildModel(books) {
   }
   function get(metric, period, { country = '', channel = '', lob = '', supplement = false } = {}) {
     const m = normalize(metric);
-    const id = m + '|' + period;
     function matching(index) {
-      const candidates = (index.get(id) || []).filter(
-        (r) => (!country || r.country === country) && (!channel || r.channel === channel),
+      const select = (key) => (index.get(key + '|' + period) || []).filter(
+        (r) => (!country || r.country === country) && (!channel || r.channel === channel) &&
+          (!lob || r.lob === lob),
       );
-      if (lob) return candidates.filter((r) => r.lob === lob);
-      // Prefer explicit all-lines figures, never add a total and a line split.
-      const totals = candidates.filter((r) => !r.lob || /^all( lines)?$/i.test(r.lob));
-      return totals.length ? totals : candidates;
+      let candidates = select(m);
+      // Some older LoB exports use the explicit Gross label. Use one measure only.
+      if (!candidates.length && m === 'incurredmovements') candidates = select('grossincurredmovements');
+      if (lob) return candidates;
+      // Choose the all-lines figure per country/channel when provided. Other
+      // countries can still have a line split only.
+      const allLines = (r) => !r.lob || /^all( lines)?$/i.test(r.lob);
+      const key = (r) => JSON.stringify([r.country, r.channel]);
+      const totals = new Set(candidates.filter(allLines).map(key));
+      return candidates.filter((r) => allLines(r) || !totals.has(key(r)));
     }
     const a = matching(main);
     const b = supplement && !channel ? matching(supp) : [];
     const sumOk = additive.has(m);
     const locations = country
       ? [country]
-      : supplement
+      : supplement && !channel
         ? unique([...portfolioCountries, ...supplementCountries])
         : portfolioCountries;
     function calculate(rows, source) {
       if (!rows.length) return null;
       if (!sumOk && (rows.length > 1 || (source === 'portfolio' && !channel))) return null;
-      if (locations.length > new Set(rows.map((r) => r.country)).size) return null;
-      const partial =
-        source === 'portfolio' &&
-        !channel &&
-        locations.some((c) => {
-          const selected = rows.filter((r) => r.country === c);
-          return new Set(selected.map((r) => r.channel)).size < (channelsByCountry.get(c)?.size || 0);
-        });
-      return { value: rows.reduce((n, r) => n + r.value, 0), source, rows, partial };
+      const represented = new Set(rows.map((r) => r.country));
+      const missingCountries = locations.filter((c) => !represented.has(c));
+      if (missingCountries.length && !sumOk) return null;
+      const missingChannels = [];
+      if (source === 'portfolio' && !channel) {
+        for (const c of represented) {
+          const reported = new Set(rows.filter((r) => r.country === c).map((r) => r.channel));
+          const missing = [...channelsByCountry.get(c)].filter((ch) => !reported.has(ch));
+          if (missing.length) missingChannels.push({ country: c, missing });
+        }
+      }
+      const value = rows.reduce((n, r) => n + r.value, 0);
+      const data = { source, rows, missingChannels, partial: missingChannels.length > 0 };
+      if (!missingCountries.length) return { ...data, value };
+      // Preserve a strict null for downstream comparisons, charts and checks.
+      return {
+        ...data, value: null, subtotal: value, partial: true, missingCountries,
+        covered: represented.size, expected: locations.length,
+        reason: 'No usable rows for ' + missingCountries.join(', ') + '.',
+      };
     }
     const p = calculate(a, 'portfolio'),
       s = calculate(b, 'supplement');
-    if (p && s && Math.abs(p.value - s.value) > Math.max(0.000001, Math.abs(p.value) * 1e-9)) {
+    if (p?.value != null && s?.value != null &&
+        Math.abs(p.value - s.value) > Math.max(0.000001, Math.abs(p.value) * 1e-9)) {
       return { ...p, alternative: s };
     }
+    if (s?.value != null && p?.value == null) return s;
     if (p || s) return p || s;
+    if (!supplement && !channel && matching(supp).length) {
+      if (!sumOk && locations.length > 1)
+        return absent('Rates and averages need a value for the selected population. Choose one country and channel, or select a country and review the disabled country supplement.');
+      return absent('The country supplement has matching rows but is off. Review its suitability in Data sources before enabling it. It may contain synthetic values.');
+    }
     if (!sumOk && (a.length || b.length))
       return absent(
-        'Needs an aggregate value or the underlying weights. Select one country and channel, or enable its country supplement.',
+        'No direct value for this selection. Rates, averages and durations need an aggregate or the underlying weights. Choose one country and channel or use an approved country value.',
       );
-    if (a.length || b.length)
-      return absent('Coverage is incomplete across countries. Select one country.');
     return absent('No source row for these filters and this period.');
   }
   return {

@@ -408,6 +408,11 @@ footer,
   margin: -5px 0 18px;
   font-size: 13px;
 }
+.ribbon button {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .kpis,
 .two {
   display: grid;
@@ -483,6 +488,16 @@ footer,
 .na {
   color: #8594a6;
   font-weight: 400;
+}
+.gap {
+  min-width: 1.5em;
+  text-align: inherit;
+  color: var(--muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.gap:hover {
+  color: var(--teal);
 }
 .panel,
 .explorer {
@@ -566,6 +581,23 @@ tbody tr.band {
   line-height: inherit;
   text-align: inherit;
   font-weight: inherit;
+}
+.ref.subtotal {
+  flex-direction: column;
+  align-items: flex-end;
+  color: #804711;
+}
+.kpi .ref.subtotal {
+  align-items: flex-start;
+}
+.coverage {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #fff1d4;
+  color: #804711;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
 }
 .ref:hover,
 .ref:focus {
@@ -1128,6 +1160,7 @@ dialog.wide {
   .comment,
   .scrim,
   .movement-controls,
+  .ribbon button,
   .panelhead .field {
     display: none !important;
   }
@@ -1145,6 +1178,13 @@ dialog.wide {
     margin: 0 0 6px;
     padding: 3px 8px;
     font-size: 9pt;
+  }
+  .gap {
+    text-decoration: none;
+  }
+  .coverage {
+    font-size: 7pt;
+    padding: 0 3px;
   }
   .printed {
     break-before: page;
